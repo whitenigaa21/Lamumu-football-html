@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lamumu-Ball (Final Mascot)</title>
+    <style>
+        body {
+            background-color: #111;
+            background-image:
+                radial-gradient(ellipse at center, rgba(0,0,0,0) 50%, rgba(0,0,0,0.9) 85%),
+                radial-gradient(ellipse at center, rgba(68, 150, 68, 0.3) 0%, transparent 60%),
+                repeating-radial-gradient(ellipse at center, #3a3a3a, #3a3a3a 10px, #2f2f2f 10px, #2f2f2f 20px);
+            color: #eee; 
+            font-family: 'Arial', sans-serif;
+            text-align: center; margin: 0; overflow: hidden; display: flex;
+            flex-direction: column; align-items: center; justify-content: center; height: 100vh;
+        }
+        h1 { color: #fff; text-shadow: 2px 2px 4px #000; }
+        canvas { 
+            border: 3px solid #ccc; 
+            background-color: #388e3c; 
+            box-shadow: 0 0 50px rgba(0,0,0,0.9); 
+        }
+    </style>
+</head>
+<body>
+    <h1>Lamumu-Ball</h1>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 1000;
+        canvas.height = 500;
+        
+        // =================================================================
+        // --- AYARLAR VE SABİTLER ---
+        // =================================================================
+        const TEAM_A_NAME = "Lamumu"; const TEAM_B_NAME = "Computer";
+        const PITCH_MARGIN = 30; const PLAYER_RADIUS = 18; const BALL_RADIUS = 10;
+        const PLAYER_ACCELERATION = 0.25; const MAX_PLAYER_VELOCITY = 4;
+        const AI_SPEED = 0.065; const GOALKEEPER_SPEED = 0.1;
+        const KICK_FORCE = 45; const FRICTION = 0.985; const RESTITUTION = 0.85;
+        const COLORS = { ball: '#FFFFFF', teamA: { player: 'blue', goalkeeper: 'pink' }, teamB: { player: 'yellow', goalkeeper: '#FFA500' }, goal: { posts: '#FFFFFF', net: 'rgba(220, 220, 220, 0.5)' }, pitchLines: 'rgba(255, 255, 255, 0.5)', grass: '#388e3c', grassDark: 'rgba(0, 0, 0, 0.1)',};
+
+        // =================================================================
+        // --- KLAVYE KONTROL SİSTEMİ ---
+        // =================================================================
+        const input = { pressedKeys: new Set() };
+        const justPressedKeys = new Set();
+        window.addEventListener('keydown', (e) => { if (!input.pressedKeys.has(e.code)) { input.pressedKeys.add(e.code); justPressedKeys.add(e.code); } });
+        window.addEventListener('keyup', (e) => { input.pressedKeys.delete(e.code); });
+        
+        // =================================================================
+        // --- EFEKT YÖNETİMİ ---
+        // =================================================================
+        let particles = []; let effects = []; const gravity = 0.05;
+
+        // =================================================================
+        // --- OYUN DURUMU ---
+        // =================================================================
+        let scoreA = 0, scoreB = 0;
+        const WINNING_SCORE = 3;
+        let gameState = 'countdown';
+        let countdownValue = 3, countdownInterval, gameOverMessage = '';
+        let goalCelebrationInfo = { text: '', timer: 0 };
+        let roundOver = false;
+
+        // =================================================================
+        // --- GÖRSEL YÜKLEME ---  // <-- YENİ BÖLÜM
+        // =================================================================
+        const overlayImage = new Image();
+        overlayImage.src = 'https://i.postimg.cc/sDPQm1Js/qww1.png';
+        let isOverlayImageLoaded = false;
+        overlayImage.onload = function() {
+            isOverlayImageLoaded = true; // Resim yüklendiğinde bu değişkeni true yap
+        };
+        const OVERLAY_IMAGE_SIZE = 45; // Üçgen görselin boyutu
+
+        // =================================================================
+        // --- SINIFLAR (CLASSES) ---
+        // =================================================================
+
+        // YENİ: İnek desenini programatik olarak çizen yardımcı fonksiyon
+        function drawCowPattern(x, y, radius, baseColor) {
+            // Ana renkli daireyi çiz
+            ctx.fillStyle = baseColor;
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Siyah benekleri çiz
+            ctx.fillStyle = 'black';
+            
+            // Benek 1
+            ctx.beginPath();
+            ctx.ellipse(x + radius * 0.4, y - radius * 0.3, radius * 0.4, radius * 0.3, Math.PI / 4, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Benek 2
+            ctx.beginPath();
+            ctx.arc(x - radius * 0.5, y + radius * 0.5, radius * 0.35, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Benek 3
+            ctx.beginPath();
+            ctx.ellipse(x - radius * 0.2, y - radius * 0.6, radius * 0.2, radius * 0.3, -Math.PI / 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        class Circle {
+            constructor(x, y, radius, color, hasMascot = false) {
+                this.x = x; this.y = y; this.radius = radius; this.color = color;
+                this.vx = 0; this.vy = 0; this.mass = radius;
+                this.hasMascot = hasMascot; // Maskot olup olmadığını tutar
+            }
+            draw() {
+                if (this.hasMascot) {
+                    drawCowPattern(this.x, this.y, this.radius, this.color);
+
+                    // --- ÜST GÖRSELİ ÇİZME KODU --- // <-- YENİ KOD
+                    // Sadece resim tamamen yüklendiyse çizim yap
+                    if (isOverlayImageLoaded) {
+                        // Resmi oyuncunun tam ortasına yerleştirmek için x ve y koordinatlarını ayarla
+                        const drawX = this.x - OVERLAY_IMAGE_SIZE / 2;
+                        const drawY = this.y - OVERLAY_IMAGE_SIZE / 2;
+                        ctx.drawImage(overlayImage, drawX, drawY, OVERLAY_IMAGE_SIZE, OVERLAY_IMAGE_SIZE);
+                    }
+                    // --- YENİ KOD BİTİŞİ ---
+
+                } else {
+                    // Normal renkli daire
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                    ctx.fillStyle = this.color;
+                    ctx.fill();
+                }
+                // Herkes için dış kenarlık
+                ctx.strokeStyle = 'black';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            updatePosition() { this.vx *= FRICTION; this.vy *= FRICTION; this.x += this.vx; this.y += this.vy; }
+        }
+        class Player extends Circle {
+            move() {
+                if (input.pressedKeys.has('ArrowUp')) this.vy -= PLAYER_ACCELERATION; if (input.pressedKeys.has('ArrowDown')) this.vy += PLAYER_ACCELERATION;
+                if (input.pressedKeys.has('ArrowLeft')) this.vx -= PLAYER_ACCELERATION; if (input.pressedKeys.has('ArrowRight')) this.vx += PLAYER_ACCELERATION;
+                const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+                if (speed > MAX_PLAYER_VELOCITY) { this.vx = (this.vx / speed) * MAX_PLAYER_VELOCITY; this.vy = (this.vy / speed) * MAX_PLAYER_VELOCITY; }
+            }
+        }
+        class Opponent extends Circle { updateAI() { const dx = ball.x - this.x, dy = ball.y - this.y, dist = Math.sqrt(dx * dx + dy * dy); if (dist > 1) { this.vx += (dx / dist) * AI_SPEED; this.vy += (dy / dist) * AI_SPEED; } } }
+        class Goalkeeper extends Circle {
+            constructor(x, y, radius, color, goalToDefend, hasMascot = false) {
+                super(x, y, radius, color, hasMascot); // hasMascot'u üst sınıfa gönder
+                this.goalToDefend = goalToDefend;
+                this.baseX = x;
+            }
+            updateAI() { let targetY = ball.y; targetY = Math.max(this.goalToDefend.y + this.radius, targetY); targetY = Math.min(this.goalToDefend.y + this.goalToDefend.height - this.radius, targetY); const dy = targetY - this.y, dx = this.baseX - this.x; this.vy += dy * GOALKEEPER_SPEED; this.vx += dx * GOALKEEPER_SPEED; }
+        }
+
+        // =================================================================
+        // --- OBJE OLUŞTURMA ---
+        // =================================================================
+        const goalHeight = 140, goalDepth = 20, postWidth = 8;
+        const leftGoal = { x: PITCH_MARGIN, y: (canvas.height - goalHeight) / 2, width: postWidth, height: goalHeight };
+        const rightGoal = { x: canvas.width - PITCH_MARGIN, y: (canvas.height - goalHeight) / 2, width: postWidth, height: goalHeight };
+        
+        // Lamumu takımına 'true' parametresi eklenerek maskot aktif edildi
+        const myPlayer = new Player(300, canvas.height / 2, PLAYER_RADIUS, COLORS.teamA.player, true);
+        const myGoalkeeper = new Goalkeeper(PITCH_MARGIN + 40, canvas.height / 2, PLAYER_RADIUS, COLORS.teamA.goalkeeper, leftGoal, true);
+        
+        const opponentPlayer = new Opponent(canvas.width - 300, canvas.height / 2, PLAYER_RADIUS, COLORS.teamB.player, false);
+        const opponentGoalkeeper = new Goalkeeper(canvas.width - PITCH_MARGIN - 40, canvas.height / 2, PLAYER_RADIUS, COLORS.teamB.goalkeeper, rightGoal, false);
+        const ball = new Circle(canvas.width / 2, canvas.height / 2, BALL_RADIUS, COLORS.ball);
+        const allMovableObjects = [ball, myPlayer, myGoalkeeper, opponentPlayer, opponentGoalkeeper];
+        
+        // =================================================================
+        // --- ANA OYUN MANTIĞI ---
+        // =================================================================
+        function handlePlayerActions() { if (justPressedKeys.has('Space') || justPressedKeys.has('KeyX')) { effects.push({ x: myPlayer.x, y: myPlayer.y, radius: PLAYER_RADIUS, maxRadius: PLAYER_RADIUS + 30, life: 1, speed: 0.05, color: 'white' }); const dx = ball.x - myPlayer.x, dy = ball.y - myPlayer.y; const dist = Math.sqrt(dx*dx + dy*dy); const kickZone = PLAYER_RADIUS + BALL_RADIUS + 8; if (dist < kickZone) { const angle = Math.atan2(dy, dx); ball.vx += Math.cos(angle) * KICK_FORCE / ball.mass; ball.vy += Math.sin(angle) * KICK_FORCE / ball.mass; } } }
+        function resolveCollision(c1, c2) { const dx = c2.x - c1.x, dy = c2.y - c1.y; let dist = Math.sqrt(dx * dx + dy * dy); const minDis = c1.radius + c2.radius; if (dist < minDis) { const nx = dx / dist, ny = dy / dist; const overlap = minDis - dist; c1.x -= overlap / 2 * nx; c1.y -= overlap / 2 * ny; c2.x += overlap / 2 * nx; c2.y += overlap / 2 * ny; const dvx = c1.vx - c2.vx, dvy = c1.vy - c2.vy; const dotProduct = dvx * nx + dvy * ny; if (dotProduct > 0) { const impulse = (1 + RESTITUTION) * dotProduct / (1/c1.mass + 1/c2.mass); c1.vx -= impulse * nx / c1.mass; c1.vy -= impulse * ny / c1.mass; c2.vx += impulse * nx / c2.mass; c2.vy += impulse * ny / c2.mass; } } }
+        function handlePhysics() {
+            allMovableObjects.forEach(obj => {
+                const isBallInGoalAreaY = obj === ball && obj.y > leftGoal.y && obj.y < leftGoal.y + leftGoal.height;
+                if (obj.x + obj.radius > canvas.width - PITCH_MARGIN && !isBallInGoalAreaY) { obj.x = canvas.width - PITCH_MARGIN - obj.radius; obj.vx *= -RESTITUTION; } 
+                else if (obj.x - obj.radius < PITCH_MARGIN && !isBallInGoalAreaY) { obj.x = PITCH_MARGIN + obj.radius; obj.vx *= -RESTITUTION; }
+                if (obj.y + obj.radius > canvas.height - PITCH_MARGIN) { obj.y = canvas.height - PITCH_MARGIN - obj.radius; obj.vy *= -RESTITUTION; } 
+                else if (obj.y - obj.radius < PITCH_MARGIN) { obj.y = PITCH_MARGIN + obj.radius; obj.vy *= -RESTITUTION; }
+                if (obj === ball) { if (obj.x - obj.radius < PITCH_MARGIN - goalDepth) { obj.x = PITCH_MARGIN - goalDepth + obj.radius; obj.vx *= -RESTITUTION; } if (obj.x + obj.radius > canvas.width - PITCH_MARGIN + goalDepth) { obj.x = canvas.width - PITCH_MARGIN + goalDepth - obj.radius; obj.vx *= -RESTITUTION; } }
+            });
+
+            for (let i = 0; i < allMovableObjects.length; i++) { for (let j = i + 1; j < allMovableObjects.length; j++) { resolveCollision(allMovableObjects[i], allMovableObjects[j]); } }
+            
+            if (ball.y > leftGoal.y && ball.y < leftGoal.y + leftGoal.height && !roundOver) {
+                if (ball.x < PITCH_MARGIN) { triggerGoalCelebration('B'); } 
+                else if (ball.x > canvas.width - PITCH_MARGIN) { triggerGoalCelebration('A'); }
+            }
+        }
+        function triggerGoalCelebration(scoringTeam) { roundOver = true; gameState = 'celebration'; if (scoringTeam === 'A') scoreA++; else scoreB++; goalCelebrationInfo.text = 'GOAL!'; goalCelebrationInfo.timer = Date.now(); createFireworks(7); setTimeout(() => { checkWin(); }, 3000); }
+        function checkWin() { if (scoreA >= WINNING_SCORE) { gameState = 'gameOver'; gameOverMessage = `${TEAM_A_NAME} Wins!`; } else if (scoreB >= WINNING_SCORE) { gameState = 'gameOver'; gameOverMessage = `${TEAM_B_NAME} Wins!`; } else { resetPositions(); startCountdown(); } }
+        function resetPositions() { ball.x = canvas.width / 2; ball.y = canvas.height / 2; allMovableObjects.forEach(obj => { obj.vx = 0; obj.vy = 0; }); myPlayer.x = 300; myPlayer.y = canvas.height / 2; myGoalkeeper.x = PITCH_MARGIN + 40; myGoalkeeper.y = canvas.height / 2; opponentPlayer.x = canvas.width - 300; opponentPlayer.y = canvas.height / 2; opponentGoalkeeper.x = canvas.width - PITCH_MARGIN - 40; opponentGoalkeeper.y = canvas.height / 2; }
+        function startCountdown() { roundOver = false; gameState = 'countdown'; countdownValue = 3; clearInterval(countdownInterval); countdownInterval = setInterval(() => { if (countdownValue > 1) { countdownValue--; } else { clearInterval(countdownInterval); countdownValue = "GO!"; setTimeout(() => { gameState = 'playing'; }, 750); } }, 1000); }
+        function createFireworks(count) { for (let i = 0; i < count; i++) { const x = PITCH_MARGIN + Math.random() * (canvas.width - PITCH_MARGIN * 2); const y = PITCH_MARGIN + Math.random() * (canvas.height - PITCH_MARGIN * 2); const colors = ['#FFD700', '#FF4500', '#1E90FF', '#32CD32', '#FF1493']; for (let j = 0; j < 40; j++) { const angle = Math.random() * Math.PI * 2; const speed = Math.random() * 4 + 1; particles.push({ x: x, y: y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: 1, color: colors[Math.floor(Math.random() * colors.length)], size: Math.random() * 3 + 1 }); } } }
+
+        // =================================================================
+        // --- ÇİZİM FONKSİYONLARI ---
+        // =================================================================
+        function handleEffects() { for (let i = effects.length - 1; i >= 0; i--) { const e = effects[i]; e.life -= e.speed; if (e.life <= 0) { effects.splice(i, 1); continue; } e.radius += (e.maxRadius - e.radius) * 0.1; ctx.beginPath(); ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2); ctx.strokeStyle = `rgba(255, 255, 255, ${e.life})`; ctx.lineWidth = 3; ctx.stroke(); } }
+        function handleAndDrawParticles() { for (let i = particles.length - 1; i >= 0; i--) { const p = particles[i]; p.vy += gravity; p.x += p.vx; p.y += p.vy; p.life -= 0.015; if (p.life <= 0) { particles.splice(i, 1); continue; } ctx.globalAlpha = p.life; ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, p.size, p.size); } ctx.globalAlpha = 1.0; }
+        function drawScore() { ctx.fillStyle = 'white'; ctx.font = 'bold 32px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.shadowColor = 'black'; ctx.shadowBlur = 5; ctx.fillText(`${TEAM_A_NAME}  ${scoreA} - ${scoreB}  ${TEAM_B_NAME}`, canvas.width / 2, 15); ctx.shadowBlur = 0; }
+        function drawOverlayMessages() {
+            if (gameState === 'countdown') {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.5)'; ctx.fillRect(0, 0, canvas.width, canvas.height); 
+                ctx.fillStyle = 'white'; ctx.font = 'bold 100px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; 
+                ctx.fillText(countdownValue, canvas.width / 2, canvas.height / 2);
+                ctx.font = 'bold 20px Arial';
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+                const boxWidth = 440; const boxHeight = 40;
+                ctx.fillRect(canvas.width/2 - boxWidth/2, canvas.height - 70, boxWidth, boxHeight);
+                ctx.fillStyle = 'white';
+                ctx.fillText("Move: Arrow Keys    |    Shoot: Space / X", canvas.width/2, canvas.height - 47);
+            } else if (gameState === 'gameOver') { 
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)'; ctx.fillRect(0, 0, canvas.width, canvas.height); 
+                ctx.fillStyle = 'white'; ctx.font = 'bold 60px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; 
+                ctx.fillText(gameOverMessage, canvas.width / 2, canvas.height / 2); 
+            } else if (gameState === 'celebration') { 
+                const time = (Date.now() - goalCelebrationInfo.timer) / 100; const r = Math.floor(Math.sin(time) * 127 + 128); const g = Math.floor(Math.sin(time + 2) * 127 + 128); const b = Math.floor(Math.sin(time + 4) * 127 + 128); 
+                ctx.fillStyle = `rgb(${r},${g},${b})`; ctx.font = 'bold 120px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; 
+                ctx.shadowColor = 'black'; ctx.shadowBlur = 15; ctx.fillText(goalCelebrationInfo.text, canvas.width / 2, canvas.height / 2); 
+                ctx.shadowBlur = 0; 
+            }
+        }
+        function drawField() { ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#4a5d4a'; ctx.fillRect(0, 0, canvas.width, canvas.height); const centerX = canvas.width / 2; const centerY = canvas.height / 2; ctx.strokeStyle = 'rgba(0,0,0,0.2)'; ctx.lineWidth = 1; for(let i = 30; i < canvas.width / 2; i+=15) { ctx.beginPath(); ctx.ellipse(centerX, centerY, i + PITCH_MARGIN * 2.5, i, 0, 0, Math.PI * 2); ctx.stroke(); } ctx.fillStyle = COLORS.grass; ctx.fillRect(PITCH_MARGIN, PITCH_MARGIN, canvas.width - PITCH_MARGIN*2, canvas.height - PITCH_MARGIN*2); const stripeWidth = (canvas.width - PITCH_MARGIN*2) / 12; for(let i = 0; i < 12; i++) { if (i % 2 === 0) { ctx.fillStyle = COLORS.grassDark; ctx.fillRect(PITCH_MARGIN + i * stripeWidth, PITCH_MARGIN, stripeWidth, canvas.height - PITCH_MARGIN*2); } } ctx.strokeStyle = COLORS.pitchLines; ctx.lineWidth = 2; const pitchW = canvas.width - 2 * PITCH_MARGIN, pitchH = canvas.height - 2 * PITCH_MARGIN; ctx.strokeRect(PITCH_MARGIN, PITCH_MARGIN, pitchW, pitchH); ctx.beginPath(); ctx.moveTo(centerX, PITCH_MARGIN); ctx.lineTo(centerX, canvas.height - PITCH_MARGIN); ctx.stroke(); ctx.beginPath(); ctx.arc(centerX, centerY, 70, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.arc(centerX, centerY, 3, 0, Math.PI * 2); ctx.fillStyle = COLORS.pitchLines; ctx.fill(); ctx.strokeRect(PITCH_MARGIN, centerY - 100, 120, 200); ctx.beginPath(); ctx.arc(PITCH_MARGIN + 120, centerY, 40, -Math.PI/2 + 0.5, Math.PI/2 - 0.5); ctx.stroke(); ctx.strokeRect(canvas.width - PITCH_MARGIN - 120, centerY - 100, 120, 200); ctx.beginPath(); ctx.arc(canvas.width - PITCH_MARGIN - 120, centerY, 40, Math.PI/2 + 0.5, -Math.PI/2 - 0.5); ctx.stroke(); ctx.beginPath(); ctx.arc(PITCH_MARGIN, PITCH_MARGIN, 10, 0, Math.PI/2); ctx.stroke(); ctx.beginPath(); ctx.arc(PITCH_MARGIN, canvas.height - PITCH_MARGIN, 10, -Math.PI/2, 0); ctx.stroke(); ctx.beginPath(); ctx.arc(canvas.width - PITCH_MARGIN, PITCH_MARGIN, 10, Math.PI/2, Math.PI); ctx.stroke(); ctx.beginPath(); ctx.arc(canvas.width - PITCH_MARGIN, canvas.height - PITCH_MARGIN, 10, Math.PI, -Math.PI/2); ctx.stroke(); const drawGoal = (goal) => { const isLeftGoal = goal.x < centerX; const netX = isLeftGoal ? goal.x - goalDepth : goal.x + postWidth + goalDepth; ctx.strokeStyle = COLORS.goal.net; ctx.lineWidth = 1; ctx.beginPath(); for (let i = 0; i < goal.height; i += 8) { ctx.moveTo(goal.x, goal.y + i); ctx.lineTo(netX, goal.y + i + (isLeftGoal ? -8 : 8)); } for (let i = 0; i < 8; i++) { let p = i / 7; ctx.moveTo(goal.x + (netX - goal.x) * p, goal.y + (isLeftGoal ? 8 : -8) * p); ctx.lineTo(goal.x + (netX - goal.x) * p, goal.y + goal.height + (isLeftGoal ? 8 : -8) * p); } ctx.stroke(); const grad = ctx.createLinearGradient(goal.x, goal.y, goal.x + goal.width, goal.y); grad.addColorStop(0, "#ccc"); grad.addColorStop(0.5, "#fff"); grad.addColorStop(1, "#ccc"); ctx.fillStyle = grad; ctx.fillRect(goal.x, goal.y, goal.width, goal.height); ctx.fillRect(goal.x - (isLeftGoal ? 0 : postWidth / 2), goal.y - goal.width, postWidth * 2, postWidth); }; drawGoal(leftGoal); drawGoal(rightGoal); const gradient = ctx.createRadialGradient(centerX, centerY, 200, centerX, centerY, 600); gradient.addColorStop(0, 'rgba(0,0,0,0)'); gradient.addColorStop(1, 'rgba(0,0,0,0.6)'); ctx.fillStyle = gradient; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+
+        // =================================================================
+        // --- ANA OYUN DÖNGÜSÜ VE BAŞLATMA ---
+        // =================================================================
+        function gameLoop() {
+            if (gameState === 'playing') {
+                handlePlayerActions(); 
+                myPlayer.move();
+                opponentPlayer.updateAI();
+                myGoalkeeper.updateAI();
+                opponentGoalkeeper.updateAI();
+                handlePhysics();
+                allMovableObjects.forEach(obj => obj.updatePosition());
+            } else if (gameState === 'celebration') {
+                ball.updatePosition();
+                handlePhysics();
+            }
+            
+            drawField();
+            allMovableObjects.forEach(obj => obj.draw());
+            
+            handleEffects();
+            if (gameState === 'celebration') {
+                handleAndDrawParticles();
+            }
+
+            drawScore();
+            drawOverlayMessages();
+            
+            justPressedKeys.clear();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        resetPositions();
+        startCountdown();
+        gameLoop();
+
+    </script>
+</body>
+</html>
